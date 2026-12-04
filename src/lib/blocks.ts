@@ -1,3 +1,6 @@
+import { createEmptyWhiteboard, type WhiteboardData, type WorkspaceMode } from "@/lib/whiteboard";
+import type { SavedHighlight } from "@/lib/reading";
+
 export type TextBlockType = "text" | "h1" | "h2" | "h3" | "todo" | "bullet" | "quote";
 
 export type RichBlockType =
@@ -8,7 +11,8 @@ export type RichBlockType =
   | "equation"
   | "video"
   | "html"
-  | "interactive";
+  | "interactive"
+  | "reference";
 
 export type BlockType = TextBlockType | RichBlockType;
 
@@ -73,6 +77,12 @@ export type InteractiveData = {
   notes: string;
 };
 
+export type ReferenceData = {
+  kbFileId: string;
+  displayMode: "card" | "citation" | "link" | "preview";
+  note?: string;
+};
+
 export type BlockData = {
   image?: ImageData | undefined;
   video?: VideoData | undefined;
@@ -82,6 +92,7 @@ export type BlockData = {
   equation?: EquationData | undefined;
   html?: HtmlData | undefined;
   interactive?: InteractiveData | undefined;
+  reference?: ReferenceData | undefined;
 };
 
 export type Block = {
@@ -94,7 +105,8 @@ export type Block = {
   data?: BlockData | undefined;
 };
 
-export type SourceKind = "pdf" | "word" | "markdown" | "text" | "image" | "link" | "youtube" | "note";
+export type SourceKind =
+  "pdf" | "word" | "markdown" | "text" | "image" | "link" | "youtube" | "note";
 
 export type SourceItem = {
   id: string;
@@ -105,12 +117,25 @@ export type SourceItem = {
   category: string;
   updatedAt: number;
   url?: string | undefined;
+  kbFileId?: string | undefined;
 };
 
 export type StudioArtifact = {
   id: string;
   title: string;
-  kind: "audio" | "video" | "slides" | "mindmap" | "report" | "flashcards" | "quiz" | "infographic" | "chart" | "diagram" | "equation" | "simulation";
+  kind:
+    | "audio"
+    | "video"
+    | "slides"
+    | "mindmap"
+    | "report"
+    | "flashcards"
+    | "quiz"
+    | "infographic"
+    | "chart"
+    | "diagram"
+    | "equation"
+    | "simulation";
   sourceCount: number;
   createdAt: number;
   status: "Ready" | "Processing" | "Draft";
@@ -140,6 +165,9 @@ export type Page = {
   sources?: SourceItem[] | undefined;
   artifacts?: StudioArtifact[] | undefined;
   blocks?: Block[] | undefined;
+  whiteboard?: WhiteboardData | undefined;
+  workspaceMode?: WorkspaceMode | undefined;
+  highlights?: SavedHighlight[] | undefined;
 };
 
 export const newId = () =>
@@ -152,7 +180,14 @@ export const newId = () =>
 
 export const emptyBlock = (type: BlockType = "text"): Block => createBlock(type);
 
-export function createBlock(type: BlockType = "text", opts?: { text?: string }): Block {
+export function createBlock(
+  type: BlockType = "text",
+  opts?: {
+    text?: string;
+    kbFileId?: string;
+    displayMode?: "card" | "citation" | "link" | "preview";
+  },
+): Block {
   const id = newId();
   const base: Block = {
     id,
@@ -282,6 +317,18 @@ export function createBlock(type: BlockType = "text", opts?: { text?: string }):
           },
         },
       };
+    case "reference":
+      return {
+        ...base,
+        widthPct: 100,
+        data: {
+          reference: {
+            kbFileId: opts?.kbFileId ?? "",
+            displayMode: opts?.displayMode ?? "card",
+            note: "",
+          },
+        },
+      };
     default:
       return base;
   }
@@ -305,7 +352,8 @@ export function defaultSources(): SourceItem[] {
       id: newId(),
       title: "AXIOM — Book 1: Sin Armageddon",
       kind: "pdf",
-      content: "Detailed treatise on Armageddon physics, cybernetics, and kinetic energy propagation.",
+      content:
+        "Detailed treatise on Armageddon physics, cybernetics, and kinetic energy propagation.",
       selected: true,
       category: "Textbooks",
       updatedAt: Date.now(),
@@ -375,7 +423,8 @@ export function normalizePageLayout(page: Page): PageLayoutSettings {
       columns: page.layout.columns.map((col) => ({
         ...col,
         width: col.width || 380,
-        blocks: Array.isArray(col.blocks) && col.blocks.length > 0 ? col.blocks : [createBlock("text")],
+        blocks:
+          Array.isArray(col.blocks) && col.blocks.length > 0 ? col.blocks : [createBlock("text")],
       })),
     };
   }
@@ -412,7 +461,8 @@ export function defaultArtifacts(): StudioArtifact[] {
       sourceCount: 3,
       createdAt: Date.now() - 3600000,
       status: "Ready",
-      content: "Deep-dive discussion between expert hosts analyzing the core themes and principles of AXIOM books.",
+      content:
+        "Deep-dive discussion between expert hosts analyzing the core themes and principles of AXIOM books.",
     },
     {
       id: newId(),
@@ -421,7 +471,8 @@ export function defaultArtifacts(): StudioArtifact[] {
       sourceCount: 2,
       createdAt: Date.now() - 7200000,
       status: "Ready",
-      content: "Slide 1: Introduction to Sanctuary Protocols.\nSlide 2: Autonomous Agent Security.\nSlide 3: Key Takeaways.",
+      content:
+        "Slide 1: Introduction to Sanctuary Protocols.\nSlide 2: Autonomous Agent Security.\nSlide 3: Key Takeaways.",
     },
     {
       id: newId(),
@@ -430,7 +481,8 @@ export function defaultArtifacts(): StudioArtifact[] {
       sourceCount: 4,
       createdAt: Date.now() - 14400000,
       status: "Ready",
-      content: "Central Node: Kinetic Energy\n- Branch A: Velocity Vectors\n- Branch B: Resonance Circuits\n- Branch C: Mass Acceleration",
+      content:
+        "Central Node: Kinetic Energy\n- Branch A: Velocity Vectors\n- Branch B: Resonance Circuits\n- Branch C: Mass Acceleration",
     },
   ];
 }
@@ -447,6 +499,23 @@ export function normalizeArtifacts(page: Page): StudioArtifact[] {
     return page.artifacts;
   }
   return defaultArtifacts();
+}
+
+export function normalizeWhiteboard(page: Page): WhiteboardData {
+  if (page.whiteboard && Array.isArray(page.whiteboard.elements)) {
+    return {
+      elements: page.whiteboard.elements,
+      showInNotebook: page.whiteboard.showInNotebook ?? true,
+    };
+  }
+  return createEmptyWhiteboard();
+}
+
+export function normalizeHighlights(page: Page): SavedHighlight[] {
+  if (Array.isArray(page.highlights)) {
+    return page.highlights;
+  }
+  return [];
 }
 
 export function countAllBlocks(columns: WorkspaceColumn[]): number {

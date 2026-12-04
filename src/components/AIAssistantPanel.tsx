@@ -1,4 +1,4 @@
-import React, { useState, useRef } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import {
   Sparkles,
   ChevronDown,
@@ -19,7 +19,8 @@ import {
   Lightbulb,
   ListTree,
 } from "lucide-react";
-import type { WorkspaceColumn, Block, BlockType } from "@/lib/blocks";
+import type { WorkspaceColumn, Block, BlockType, SourceItem } from "@/lib/blocks";
+import type { KBFile } from "@/lib/knowledgeBase";
 
 type Message = {
   id: string;
@@ -85,15 +86,21 @@ export function AIAssistantPanel({
   onClose,
   pageTitle,
   columns,
+  sources = [],
+  kbFiles = [],
   onInsertBlock,
   onNewColumn,
+  externalPromptRequest,
 }: {
   open: boolean;
   onClose: () => void;
   pageTitle: string;
   columns: WorkspaceColumn[];
+  sources?: SourceItem[];
+  kbFiles?: KBFile[];
   onInsertBlock: (columnId: string, type: BlockType, text?: string) => void;
   onNewColumn: (title: string, blocks: Block[]) => void;
+  externalPromptRequest?: { id: string; text: string } | null;
 }) {
   const [position, setPosition] = useState({
     x: typeof window !== "undefined" ? window.innerWidth - 440 : 400,
@@ -164,6 +171,19 @@ export function AIAssistantPanel({
     window.addEventListener("pointerup", onUp);
   };
 
+  const selectedSources = sources
+    .filter((s) => s.selected)
+    .map((s) => {
+      if (!s.kbFileId) return s;
+      const kb = kbFiles.find((f) => f.id === s.kbFileId);
+      if (!kb) return s;
+      return {
+        ...s,
+        title: kb.name,
+        content: kb.editedTextContent ?? kb.textContent ?? s.content,
+      };
+    });
+
   const handleSend = (textToSend?: string) => {
     const text = textToSend || inputVal;
     if (!text.trim()) return;
@@ -180,7 +200,11 @@ export function AIAssistantPanel({
     setLoading(true);
 
     setTimeout(() => {
-      const aiResponseText = `[Simulated AI Assistant]\nBased on your notebook page "${pageTitle}" and columns (${columns.map((c) => c.title).join(", ")}): Here is the breakdown regarding "${text}".\n\n1. Key concepts are well organized.\n2. You can insert this synthesized explanation directly into any column or create a new column study guide.`;
+      const sourceSummary =
+        selectedSources.length > 0
+          ? ` and ${selectedSources.length} selected source${selectedSources.length === 1 ? "" : "s"} (${selectedSources.map((s) => s.title).join(", ")})`
+          : "";
+      const aiResponseText = `[Simulated AI Assistant]\nContext: ${selectedContext} · Mode: ${aiMode}\nBased on your notebook page "${pageTitle}", columns (${columns.map((c) => c.title).join(", ")})${sourceSummary}: Here is the breakdown regarding "${text}".\n\n1. Key concepts are well organized.\n2. You can insert this synthesized explanation directly into any column or create a new column study guide.`;
       const aiMsg: Message = {
         id: Math.random().toString(36).slice(2, 8),
         sender: "ai",
@@ -192,12 +216,24 @@ export function AIAssistantPanel({
     }, 700);
   };
 
+  const lastPromptIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!open || !externalPromptRequest) return;
+    if (lastPromptIdRef.current === externalPromptRequest.id) return;
+    lastPromptIdRef.current = externalPromptRequest.id;
+    setMinimized(false);
+    handleSend(externalPromptRequest.text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, externalPromptRequest]);
+
   if (!open) return null;
 
   if (minimized) {
+    const minimizedTop = typeof window !== "undefined" ? window.innerHeight - 60 : 520;
     return (
       <div
-        style={{ left: `${position.x}px`, top: `${window.innerHeight - 60}px` }}
+        style={{ left: `${position.x}px`, top: `${minimizedTop}px` }}
         className="fixed z-50 flex items-center gap-2 rounded-lg border border-border bg-sidebar px-4 py-2 text-xs font-medium text-sidebar-foreground shadow-2xl cursor-pointer"
         onClick={() => setMinimized(false)}
       >
@@ -411,7 +447,9 @@ export function AIAssistantPanel({
       {/* Free response / quota notice matching Notion reference */}
       <div className="px-3.5 py-1.5 bg-primary/10 border-t border-primary/20 text-[11px] text-primary flex items-center justify-between">
         <span>Student Notebook AI Assistant (Simulated)</span>
-        <span className="opacity-75">Unlimited Mode</span>
+        <span className="opacity-75 tabular-nums">
+          {selectedSources.length} source{selectedSources.length === 1 ? "" : "s"} active
+        </span>
       </div>
 
       {/* Chat Input Footer */}
@@ -448,6 +486,9 @@ export function AIAssistantPanel({
               >
                 <option value="Current Page">Page: {pageTitle}</option>
                 <option value="All Columns">All Columns ({columns.length})</option>
+                <option value="Selected Sources">
+                  Selected Sources ({selectedSources.length})
+                </option>
                 <option value="Entire Notebook">Entire Notebook</option>
               </select>
 

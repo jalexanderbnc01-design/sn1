@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ComponentType } from "react";
 import {
   X,
   Sparkles,
@@ -29,7 +29,7 @@ export function ArtifactCreationDialog({
     id: string;
     label: string;
     kind: StudioArtifact["kind"];
-    icon: any;
+    icon: ComponentType<{ className?: string }>;
     color: string;
   } | null;
   onClose: () => void;

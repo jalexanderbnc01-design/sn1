@@ -16,7 +16,9 @@ import {
   Type,
 } from "lucide-react";
 import type { BlockType, SourceItem, WorkspaceColumn, StudioArtifact } from "@/lib/blocks";
+import type { KBFile } from "@/lib/knowledgeBase";
 import { setActiveDrag, type DragPayload } from "@/lib/dnd";
+import type { HighlightCategory, SavedHighlight } from "@/lib/reading";
 import { SourcesTab } from "@/components/SourcesTab";
 import { StudioTab } from "@/components/StudioTab";
 
@@ -144,6 +146,19 @@ export function ComponentBay({
   onChangeArtifacts,
   columns,
   onInsertArtifact,
+  kbFiles,
+  onToggleKbSource,
+  onOpenInViewer,
+  activeTab: controlledActiveTab,
+  onChangeActiveTab,
+  sourcesSubTab,
+  onChangeSourcesSubTab,
+  allHighlights,
+  highlightCategories,
+  onNavigateToHighlight,
+  onUpdateHighlight,
+  onDeleteHighlight,
+  onReadAloudText,
 }: {
   open: boolean;
   width: number;
@@ -158,8 +173,33 @@ export function ComponentBay({
   onChangeArtifacts: (next: StudioArtifact[]) => void;
   columns: WorkspaceColumn[];
   onInsertArtifact: (columnId: string, type: BlockType, text?: string) => void;
+  kbFiles?: KBFile[] | undefined;
+  onToggleKbSource?: ((fileId: string) => void) | undefined;
+  onOpenInViewer?: ((fileId: string) => void) | undefined;
+  activeTab?: "sources" | "studio" | "components" | undefined;
+  onChangeActiveTab?: ((tab: "sources" | "studio" | "components") => void) | undefined;
+  sourcesSubTab?: "sources" | "highlights" | undefined;
+  onChangeSourcesSubTab?: ((sub: "sources" | "highlights") => void) | undefined;
+  allHighlights?: SavedHighlight[] | undefined;
+  highlightCategories?: HighlightCategory[] | undefined;
+  onNavigateToHighlight?: ((highlight: SavedHighlight) => void) | undefined;
+  onUpdateHighlight?:
+    | ((
+        id: string,
+        patch: Partial<Pick<SavedHighlight, "color" | "categoryId" | "comment">>,
+      ) => void)
+    | undefined;
+  onDeleteHighlight?: ((id: string) => void) | undefined;
+  onReadAloudText?: ((text: string) => void) | undefined;
 }) {
-  const [activeTab, setActiveTab] = useState<"sources" | "studio" | "components">("studio");
+  const [localActiveTab, setLocalActiveTab] = useState<"sources" | "studio" | "components">(
+    "studio",
+  );
+  const activeTab = controlledActiveTab ?? localActiveTab;
+  const setActiveTab = (next: "sources" | "studio" | "components") => {
+    setLocalActiveTab(next);
+    onChangeActiveTab?.(next);
+  };
   const [filter, setFilter] = useState("");
   const [insertFullWidth, setInsertFullWidth] = useState(false);
 
@@ -264,6 +304,17 @@ export function ComponentBay({
               onChangeSources={onChangeSources}
               onAddNote={onAddNote}
               onPreviewSource={onPreviewSource}
+              kbFiles={kbFiles}
+              onToggleKbSource={onToggleKbSource}
+              onOpenInViewer={onOpenInViewer}
+              subTab={sourcesSubTab}
+              onChangeSubTab={onChangeSourcesSubTab}
+              allHighlights={allHighlights}
+              highlightCategories={highlightCategories}
+              onNavigateToHighlight={onNavigateToHighlight}
+              onUpdateHighlight={onUpdateHighlight}
+              onDeleteHighlight={onDeleteHighlight}
+              onReadAloudText={onReadAloudText}
             />
           </div>
         ) : activeTab === "studio" ? (

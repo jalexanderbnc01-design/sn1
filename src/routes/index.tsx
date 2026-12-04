@@ -5,9 +5,15 @@ export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
       { title: "Pages — Your workspace" },
-      { name: "description", content: "Write notes and pages with a block editor and a tidy sidebar." },
+      {
+        name: "description",
+        content: "Write notes and pages with a block editor and a tidy sidebar.",
+      },
       { property: "og:title", content: "Pages — Your workspace" },
-      { property: "og:description", content: "Write notes and pages with a block editor and a tidy sidebar." },
+      {
+        property: "og:description",
+        content: "Write notes and pages with a block editor and a tidy sidebar.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],

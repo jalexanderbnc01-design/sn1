@@ -1,7 +1,14 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type DragEvent } from "react";
-import { GripVertical, Plus, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import { GripVertical, MessageSquare, Plus, Trash2 } from "lucide-react";
 import { createBlock, isTextBlock, type Block, type BlockType } from "@/lib/blocks";
 import { getActiveDrag, setActiveDrag, subscribeActiveDrag, type DragPayload } from "@/lib/dnd";
+import {
+  HIGHLIGHT_COLOR_STYLES,
+  sliceTextWithHighlightsAndSpeech,
+  type ReadingMode,
+  type SavedHighlight,
+} from "@/lib/reading";
+import type { ActiveSpeechRange } from "@/lib/speechEngine";
 import { RichBlockRenderer } from "@/components/blocks/RichBlocks";
 
 const COMMANDS: {
@@ -69,7 +76,14 @@ export function DocumentColumnEditor({
   onChange,
   onMoveBlock,
   onDropNewBlock,
+  onDropKbFile,
+  onDropHighlight,
   locked,
+  readingMode = "normal",
+  highlights = [],
+  activeSpeechRange = null,
+  flashBlockId = null,
+  onInspectHighlight,
 }: {
   columnId: string;
   blocks: Block[];
@@ -87,10 +101,30 @@ export function DocumentColumnEditor({
     targetBlockId: string | null,
     position: "above" | "below",
   ) => void;
+  onDropKbFile?: (
+    columnId: string,
+    fileId: string,
+    targetBlockId: string | null,
+    position: "above" | "below",
+  ) => void;
+  onDropHighlight?:
+    | ((
+        columnId: string,
+        highlightId: string,
+        targetBlockId: string | null,
+        position: "above" | "below",
+      ) => void)
+    | undefined;
   locked?: boolean | undefined;
+  readingMode?: ReadingMode;
+  highlights?: SavedHighlight[];
+  activeSpeechRange?: ActiveSpeechRange | null;
+  flashBlockId?: string | null;
+  onInspectHighlight?: ((highlight: SavedHighlight, rect: DOMRect) => void) | undefined;
 }) {
   const [menu, setMenu] = useState<{ blockId: string; filter: string } | null>(null);
-  const [dragging, setDragging] = useState<DragPayload | null>(null);
+  const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
+  const [, setDragging] = useState<DragPayload | null>(null);
   const [dropTargetId, setDropTargetId] = useState<{
     id: string | null;
     pos: "above" | "below";
@@ -117,27 +151,44 @@ export function DocumentColumnEditor({
     focusRef.current = null;
   });
 
+  // Exit inline editing when entering dedicated reading/highlight modes
+  useEffect(() => {
+    if (readingMode !== "normal") {
+      setEditingBlockId(null);
+      setMenu(null);
+    }
+  }, [readingMode]);
+
+  const prevHlCountRef = useRef(highlights.length);
+  useEffect(() => {
+    if (highlights.length > prevHlCountRef.current) {
+      setEditingBlockId(null);
+    }
+    prevHlCountRef.current = highlights.length;
+  }, [highlights.length]);
+
   const setBlock = (id: string, patch: Partial<Block>) => {
-    if (locked) return;
+    if (locked || readingMode !== "normal") return;
     onChange(list.map((b) => (b.id === id ? { ...b, ...patch } : b)));
   };
 
   const insertAfter = (i: number, nb: Block) => {
-    if (locked) return;
+    if (locked || readingMode !== "normal") return;
     const next = [...list];
     next.splice(i + 1, 0, nb);
     onChange(next);
     if (isTextBlock(nb.type)) {
+      setEditingBlockId(nb.id);
       focusRef.current = { id: nb.id, end: false };
     }
   };
 
   const replaceBlockType = (targetId: string, type: BlockType) => {
-    if (locked) return;
-    const existing = list.find((b) => b.id === targetId);
+    if (locked || readingMode !== "normal") return;
     const replacement = createBlock(type);
     if (isTextBlock(type)) {
       onChange(list.map((b) => (b.id === targetId ? { ...b, type, text: "" } : b)));
+      setEditingBlockId(targetId);
       focusRef.current = { id: targetId, end: true };
     } else {
       onChange(list.map((b) => (b.id === targetId ? replacement : b)));
@@ -145,16 +196,17 @@ export function DocumentColumnEditor({
   };
 
   const deleteBlock = (id: string, fallbackFocusId?: string) => {
-    if (locked) return;
+    if (locked || readingMode !== "normal") return;
     const next = list.filter((b) => b.id !== id);
     onChange(next.length ? next : [createBlock("text")]);
     if (fallbackFocusId) {
+      setEditingBlockId(fallbackFocusId);
       focusRef.current = { id: fallbackFocusId, end: true };
     }
   };
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>, b: Block, i: number) => {
-    if (locked) return;
+    if (locked || readingMode !== "normal") return;
     const el = e.currentTarget;
     if (menu && e.key === "Escape") {
       setMenu(null);
@@ -189,16 +241,20 @@ export function DocumentColumnEditor({
         deleteBlock(b.id, prev?.id);
       }
     } else if (e.key === "ArrowUp" && i > 0) {
-      focusRef.current = { id: list[i - 1]!.id, end: true };
+      const prevId = list[i - 1]!.id;
+      setEditingBlockId(prevId);
+      focusRef.current = { id: prevId, end: true };
       e.preventDefault();
     } else if (e.key === "ArrowDown" && i < list.length - 1) {
-      focusRef.current = { id: list[i + 1]!.id, end: true };
+      const nextId = list[i + 1]!.id;
+      setEditingBlockId(nextId);
+      focusRef.current = { id: nextId, end: true };
       e.preventDefault();
     }
   };
 
   const onInput = (b: Block, el: HTMLDivElement) => {
-    if (locked) return;
+    if (locked || readingMode !== "normal") return;
     const t = el.textContent ?? "";
     if (t.startsWith("/")) {
       setMenu({ blockId: b.id, filter: t.slice(1).toLowerCase() });
@@ -228,7 +284,20 @@ export function DocumentColumnEditor({
     e.preventDefault();
     e.stopPropagation();
     setDropTargetId(null);
-    const payload = getActiveDrag();
+    let payload = getActiveDrag();
+    if (!payload) {
+      const kbRaw =
+        e.dataTransfer.getData("application/x-sn-kb") ||
+        e.dataTransfer.getData("application/x-sn-component") ||
+        e.dataTransfer.getData("application/x-sn-highlight");
+      if (kbRaw) {
+        try {
+          payload = JSON.parse(kbRaw) as DragPayload;
+        } catch {
+          payload = null;
+        }
+      }
+    }
     setActiveDrag(null);
     if (!payload) return;
 
@@ -239,18 +308,49 @@ export function DocumentColumnEditor({
       onDropNewBlock(columnId, payload.blockType, targetBlockId, pos);
     } else if (payload.source === "editor") {
       onMoveBlock(payload.blockId, payload.sourceColumnId, columnId, targetBlockId, pos);
+    } else if (payload.source === "kb-file" && onDropKbFile) {
+      onDropKbFile(columnId, payload.fileId, targetBlockId, pos);
+    } else if (payload.source === "highlight" && onDropHighlight) {
+      onDropHighlight(columnId, payload.highlightId, targetBlockId, pos);
     }
   };
 
+  const isFocusReading = readingMode === "focus";
+  const allowEditing = !locked && readingMode === "normal";
+
   return (
-    <div className="space-y-1 py-1">
+    <div className={isFocusReading ? "space-y-2.5 py-2" : "space-y-1 py-1"}>
       {list.map((b, i) => {
         const isTargetAbove = dropTargetId?.id === b.id && dropTargetId.pos === "above";
         const isTargetBelow = dropTargetId?.id === b.id && dropTargetId.pos === "below";
+        const blockHighlights = highlights.filter((h) => h.blockId === b.id);
+        const isSpokenBlock = activeSpeechRange?.blockId === b.id;
+        const isFlashed = flashBlockId === b.id;
+        const speechSlice = isSpokenBlock
+          ? {
+              start: activeSpeechRange.charIndex,
+              end: activeSpeechRange.charIndex + activeSpeechRange.charLength,
+            }
+          : null;
+
+        // Render rich interactive highlighted segments whenever block has permanent highlights,
+        // is actively read aloud, or workspace is in a non-editing reading mode.
+        const useSegmentedRender =
+          isTextBlock(b.type) &&
+          Boolean(b.text) &&
+          (readingMode !== "normal" ||
+            locked ||
+            isSpokenBlock ||
+            (blockHighlights.length > 0 && editingBlockId !== b.id));
+
+        const segments = useSegmentedRender
+          ? sliceTextWithHighlightsAndSpeech(b.text, blockHighlights, speechSlice)
+          : [];
 
         return (
           <div
             key={b.id}
+            data-block-id={b.id}
             onDragOver={(e) => {
               if (locked) return;
               e.preventDefault();
@@ -261,7 +361,9 @@ export function DocumentColumnEditor({
             }}
             onDragLeave={() => setDropTargetId(null)}
             onDrop={(e) => handleDrop(e, b.id)}
-            className="group/block relative py-0.5"
+            className={`group/block relative rounded-md py-0.5 transition-colors ${
+              isSpokenBlock ? "bg-sky-500/12 ring-1 ring-sky-400/50 px-1.5 -mx-1.5" : ""
+            } ${isFlashed ? "bg-amber-400/15 ring-1 ring-amber-400/70 px-1.5 -mx-1.5" : ""}`}
           >
             {isTargetAbove && (
               <div className="absolute -top-1 right-0 left-0 z-20 h-0.5 rounded-full bg-primary shadow" />
@@ -271,7 +373,7 @@ export function DocumentColumnEditor({
             )}
 
             <div className="relative flex items-start gap-1.5">
-              {!locked && (
+              {allowEditing && (
                 <div className="flex shrink-0 items-center gap-0.5 pt-1 opacity-0 transition-opacity group-hover/block:opacity-100">
                   <button
                     type="button"
@@ -313,7 +415,7 @@ export function DocumentColumnEditor({
                       <input
                         type="checkbox"
                         checked={!!b.checked}
-                        disabled={locked}
+                        disabled={!allowEditing}
                         onChange={(e) => setBlock(b.id, { checked: e.target.checked })}
                         className="mt-2 h-3.5 w-3.5 accent-primary"
                       />
@@ -321,37 +423,109 @@ export function DocumentColumnEditor({
                     {b.type === "bullet" && (
                       <span className="mt-[11px] h-1.5 w-1.5 shrink-0 rounded-full bg-foreground" />
                     )}
-                    <div
-                      ref={(el) => {
-                        refs.current[b.id] = el;
-                        if (el && document.activeElement !== el && el.textContent !== b.text) {
-                          el.textContent = b.text;
+
+                    {useSegmentedRender ? (
+                      <div
+                        data-block-text-host="true"
+                        onClick={(e) => {
+                          if (e.target instanceof HTMLElement && e.target.closest("mark")) return;
+                          if (!allowEditing) return;
+                          const sel = window.getSelection();
+                          if (sel && !sel.isCollapsed) return;
+                          setEditingBlockId(b.id);
+                          focusRef.current = { id: b.id, end: true };
+                        }}
+                        className={`min-w-0 flex-1 whitespace-pre-wrap break-words outline-none ${
+                          styles[b.type] ?? "text-base leading-7"
+                        } ${b.type === "todo" && b.checked ? "text-muted-foreground line-through" : ""} ${
+                          readingMode === "highlight" ? "cursor-text select-text" : ""
+                        }`}
+                      >
+                        {segments.map((seg) => {
+                          if (seg.highlight) {
+                            const h = seg.highlight;
+                            const colorStyle = HIGHLIGHT_COLOR_STYLES[h.color];
+                            return (
+                              <mark
+                                key={`${seg.start}-${seg.end}`}
+                                data-highlight-id={h.id}
+                                onClick={(e) => {
+                                  const sel = window.getSelection();
+                                  if (sel && !sel.isCollapsed) return;
+                                  e.stopPropagation();
+                                  onInspectHighlight?.(h, e.currentTarget.getBoundingClientRect());
+                                }}
+                                title={
+                                  h.comment
+                                    ? `Highlight note: ${h.comment}`
+                                    : "Click to inspect highlight"
+                                }
+                                className={`cursor-pointer rounded-sm px-0.5 transition-colors ${colorStyle.markClass} ${
+                                  seg.isSpoken ? "ring-2 ring-sky-400" : ""
+                                }`}
+                              >
+                                {seg.text}
+                                {h.comment && seg.end === h.endOffset && (
+                                  <MessageSquare
+                                    aria-hidden="true"
+                                    className="ml-0.5 inline h-3 w-3 align-text-top opacity-80"
+                                  />
+                                )}
+                              </mark>
+                            );
+                          }
+                          if (seg.isSpoken) {
+                            return (
+                              <span
+                                key={`${seg.start}-${seg.end}`}
+                                data-read-along-token="true"
+                                className="rounded-sm bg-sky-400/40 px-0.5 text-foreground underline decoration-sky-400 decoration-2 underline-offset-4"
+                              >
+                                {seg.text}
+                              </span>
+                            );
+                          }
+                          return <span key={`${seg.start}-${seg.end}`}>{seg.text}</span>;
+                        })}
+                      </div>
+                    ) : (
+                      <div
+                        data-block-text-host="true"
+                        ref={(el) => {
+                          refs.current[b.id] = el;
+                          if (el && document.activeElement !== el && el.textContent !== b.text) {
+                            el.textContent = b.text;
+                          }
+                        }}
+                        contentEditable={allowEditing}
+                        suppressContentEditableWarning
+                        data-placeholder={
+                          i === 0 && list.length === 1
+                            ? "Type '/' for commands..."
+                            : b.type.startsWith("h")
+                              ? "Heading"
+                              : b.type === "todo"
+                                ? "To-do"
+                                : ""
                         }
-                      }}
-                      contentEditable={!locked}
-                      suppressContentEditableWarning
-                      data-placeholder={
-                        i === 0 && list.length === 1
-                          ? "Type '/' for commands..."
-                          : b.type.startsWith("h")
-                            ? "Heading"
-                            : b.type === "todo"
-                              ? "To-do"
-                              : ""
-                      }
-                      onInput={(e) => onInput(b, e.currentTarget)}
-                      onKeyDown={(e) => onKey(e, b, i)}
-                      className={`min-w-0 flex-1 whitespace-pre-wrap break-words outline-none ${
-                        styles[b.type] ?? "text-base leading-7"
-                      } ${b.type === "todo" && b.checked ? "text-muted-foreground line-through" : ""}`}
-                    />
+                        onFocus={() => setEditingBlockId(b.id)}
+                        onBlur={() => {
+                          if (editingBlockId === b.id) setEditingBlockId(null);
+                        }}
+                        onInput={(e) => onInput(b, e.currentTarget)}
+                        onKeyDown={(e) => onKey(e, b, i)}
+                        className={`min-w-0 flex-1 whitespace-pre-wrap break-words outline-none ${
+                          styles[b.type] ?? "text-base leading-7"
+                        } ${b.type === "todo" && b.checked ? "text-muted-foreground line-through" : ""}`}
+                      />
+                    )}
                   </div>
                 ) : (
                   <RichBlockRenderer block={b} onPatch={(patch) => setBlock(b.id, patch)} />
                 )}
 
-                {menu?.blockId === b.id && !locked && (
-                  <div className="absolute left-0 top-full z-40 mt-1 max-h-72 w-64 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-2xl">
+                {menu?.blockId === b.id && allowEditing && (
+                  <div className="absolute top-full left-0 z-40 mt-1 max-h-72 w-64 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-2xl">
                     {(["Basic blocks", "Data & STEM", "Media & Interactive"] as const).map(
                       (group) => {
                         const groupItems = COMMANDS.filter(
@@ -386,7 +560,7 @@ export function DocumentColumnEditor({
                 )}
               </div>
 
-              {!locked && !isTextBlock(b.type) && (
+              {allowEditing && !isTextBlock(b.type) && (
                 <div className="flex shrink-0 items-center opacity-0 transition-opacity group-hover/block:opacity-100">
                   <button
                     type="button"
@@ -403,7 +577,7 @@ export function DocumentColumnEditor({
         );
       })}
 
-      {!locked && (
+      {allowEditing && (
         <div
           onDragOver={(e) => {
             e.preventDefault();

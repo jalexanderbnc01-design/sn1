@@ -116,12 +116,20 @@
   body {
     background-color: var(--color-background);
     color: var(--color-foreground);
-    font-family: ui-sans-serif, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+    font-family:
+      ui-sans-serif,
+      -apple-system,
+      "Segoe UI",
+      Helvetica,
+      Arial,
+      sans-serif;
   }
   [contenteditable]:empty::before {
     content: attr(data-placeholder);
     color: var(--color-muted-foreground);
     opacity: 0.6;
   }
-  [contenteditable] { outline: none; }
+  [contenteditable] {
+    outline: none;
+  }
 }

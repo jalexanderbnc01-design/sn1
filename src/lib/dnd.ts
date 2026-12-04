@@ -2,7 +2,10 @@ import type { BlockType } from "@/lib/blocks";
 
 export type DragPayload =
   | { source: "bay"; blockType: BlockType }
-  | { source: "editor"; blockId: string; sourceColumnId: string };
+  | { source: "editor"; blockId: string; sourceColumnId: string }
+  | { source: "kb-file"; fileId: string }
+  | { source: "kb-folder"; folderId: string }
+  | { source: "highlight"; highlightId: string };
 
 let currentDrag: DragPayload | null = null;
 const listeners = new Set<(drag: DragPayload | null) => void>();

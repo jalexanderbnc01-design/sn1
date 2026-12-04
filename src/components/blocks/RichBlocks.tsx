@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Area,
   AreaChart,
@@ -13,12 +13,17 @@ import {
   YAxis,
 } from "recharts";
 import {
+  BookOpen,
   Code2,
+  ExternalLink,
   Eye,
+  FileText,
   Film,
   ImagePlus,
+  Link2,
   Maximize2,
   Plus,
+  Quote,
   Sigma,
   Sparkles,
   Trash2,
@@ -41,9 +46,14 @@ import {
   type HtmlData,
   type ImageData,
   type InteractiveData,
+  type ReferenceData,
   type TableData,
   type VideoData,
 } from "@/lib/blocks";
+import { useKnowledgeBaseContext } from "@/lib/kbContext";
+import { getKbBinary } from "@/lib/kbBinaryStore";
+import { KbFileGlyph } from "@/components/KnowledgeBaseSidebar";
+import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 
 type PatchFn = (patch: Partial<Block>) => void;
 
@@ -1105,6 +1115,167 @@ function InteractivePlaceholderView({ block, onPatch }: { block: Block; onPatch:
   );
 }
 
+/* -------------------- Knowledge Base Reference Block -------------------- */
+function ReferenceBlockView({ block, onPatch }: { block: Block; onPatch: PatchFn }) {
+  const { files, folders, openFileInViewer } = useKnowledgeBaseContext();
+  const refData: ReferenceData = block.data?.reference ?? {
+    kbFileId: "",
+    displayMode: "card",
+    note: "",
+  };
+  const file = files.find((f) => f.id === refData.kbFileId);
+  const folderName = file
+    ? (folders.find((fld) => fld.id === file.folderId)?.name ?? "Knowledge Base")
+    : "";
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!file || file.kind !== "image" || refData.displayMode !== "preview") {
+      setImageUrl(null);
+      return;
+    }
+    let active = true;
+    let objUrl: string | null = null;
+    void getKbBinary(file.id).then((blob) => {
+      if (!active || !blob) return;
+      objUrl = URL.createObjectURL(blob);
+      setImageUrl(objUrl);
+    });
+    return () => {
+      active = false;
+      if (objUrl) URL.revokeObjectURL(objUrl);
+    };
+  }, [file?.id, file?.kind, file?.updatedAt, refData.displayMode]);
+
+  const setRef = (patch: Partial<ReferenceData>) =>
+    onPatch({ data: { ...block.data, reference: { ...refData, ...patch } } });
+
+  if (!file) {
+    return (
+      <ResizableFrame block={block} onPatch={onPatch} allowHeight={false}>
+        <div className="p-3 text-xs text-muted-foreground">
+          Referenced Knowledge Base document is unavailable or was removed.
+        </div>
+      </ResizableFrame>
+    );
+  }
+
+  const liveText = (file.editedTextContent ?? file.textContent ?? "").trim();
+
+  return (
+    <ResizableFrame block={block} onPatch={onPatch} allowHeight={false}>
+      <div className="p-3 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex min-w-0 items-center gap-2">
+            <KbFileGlyph kind={file.kind} className="h-4 w-4 shrink-0" />
+            <span className="truncate font-medium text-foreground">{file.name}</span>
+          </div>
+
+          <div className="flex items-center gap-1 text-[11px]">
+            {(
+              [
+                ["card", "Card", BookOpen],
+                ["citation", "Citation", Quote],
+                ["link", "Link", Link2],
+                ["preview", "Preview", FileText],
+              ] as const
+            ).map(([mode, label, Icon]) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setRef({ displayMode: mode })}
+                className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${
+                  refData.displayMode === mode
+                    ? "bg-primary/20 text-primary"
+                    : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                }`}
+                title={`Display as ${label}`}
+              >
+                <Icon className="h-3 w-3" />
+                <span className="hidden sm:inline">{label}</span>
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => openFileInViewer(file.id)}
+              className="ml-1 flex items-center gap-1 rounded border border-border px-2 py-0.5 text-foreground hover:bg-accent"
+              title="Open in Document Viewer"
+            >
+              <ExternalLink className="h-3 w-3" />
+              <span>Open</span>
+            </button>
+          </div>
+        </div>
+
+        {refData.displayMode === "link" ? (
+          <button
+            type="button"
+            onClick={() => openFileInViewer(file.id)}
+            className="flex w-full items-center justify-between rounded border border-border/70 bg-background/50 px-3 py-2 text-left text-xs hover:border-primary/60 hover:bg-accent/40"
+          >
+            <span className="truncate font-medium text-primary underline-offset-2 hover:underline">
+              {folderName} / {file.name}
+            </span>
+            <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+              {file.ext} · {file.sizeLabel}
+            </span>
+          </button>
+        ) : refData.displayMode === "citation" ? (
+          <div className="border-l-2 border-primary/70 bg-background/40 px-3 py-2 text-xs leading-relaxed">
+            <p className="font-medium text-foreground">
+              [{file.name}] — {folderName} ({file.ext}, {file.sizeLabel})
+              {file.lastPdfPage && file.kind === "pdf" ? ` · p. ${file.lastPdfPage}` : ""}
+            </p>
+            {liveText && <p className="mt-1 line-clamp-3 text-muted-foreground">{liveText}</p>}
+          </div>
+        ) : refData.displayMode === "preview" ? (
+          <div className="max-h-72 overflow-y-auto rounded border border-border/70 bg-background/60 p-3 text-xs">
+            {file.kind === "image" && imageUrl ? (
+              <img
+                src={imageUrl}
+                alt={file.name}
+                className="mx-auto max-h-60 rounded object-contain"
+              />
+            ) : file.kind === "markdown" && liveText ? (
+              <MarkdownRenderer markdown={liveText} />
+            ) : liveText ? (
+              <pre className="whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-foreground/90">
+                {liveText}
+              </pre>
+            ) : (
+              <p className="text-muted-foreground">
+                Click Open to view full {file.ext} document in the AXISTRATUM viewer.
+              </p>
+            )}
+          </div>
+        ) : (
+          <div className="rounded border border-border/70 bg-background/45 p-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground tabular-nums">
+              <span>
+                {folderName} · {file.ext} · {file.sizeLabel}
+                {file.tags.length ? ` · ${file.tags.join(", ")}` : ""}
+              </span>
+              {file.lastPdfPage && file.kind === "pdf" && (
+                <span>Last viewed p. {file.lastPdfPage}</span>
+              )}
+            </div>
+            {liveText && (
+              <p className="mt-1.5 line-clamp-3 leading-relaxed text-foreground/85">{liveText}</p>
+            )}
+          </div>
+        )}
+
+        <input
+          value={refData.note ?? ""}
+          onChange={(e) => setRef({ note: e.target.value })}
+          placeholder="Add annotation or citation note..."
+          className="w-full bg-transparent text-[11px] text-muted-foreground outline-none placeholder:text-muted-foreground/60"
+        />
+      </div>
+    </ResizableFrame>
+  );
+}
+
 /* -------------------- Dispatcher -------------------- */
 export function RichBlockRenderer({ block, onPatch }: { block: Block; onPatch: PatchFn }) {
   switch (block.type) {
@@ -1124,6 +1295,8 @@ export function RichBlockRenderer({ block, onPatch }: { block: Block; onPatch: P
       return <HtmlBlockView block={block} onPatch={onPatch} />;
     case "interactive":
       return <InteractivePlaceholderView block={block} onPatch={onPatch} />;
+    case "reference":
+      return <ReferenceBlockView block={block} onPatch={onPatch} />;
     default:
       return null;
   }
